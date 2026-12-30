@@ -1,0 +1,377 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,user-scalable=no">
+<title>Penguin Slide</title>
+<style>
+  html,body{margin:0;height:100%;overflow:hidden;background:#1b2a5c;font-family:"Segoe UI",system-ui,sans-serif;touch-action:none}
+  canvas{display:block;width:100vw;height:100vh}
+  #ui{position:fixed;inset:0;pointer-events:none;color:#fff;text-shadow:0 2px 8px #0b1640aa}
+  #score{position:absolute;top:22px;left:28px;font-size:34px;font-weight:700}
+  #way{position:absolute;top:70px;left:50%;width:min(320px,40vw);height:8px;margin-left:calc(min(320px,40vw)/-2);border-radius:9px;background:#ffffff40}
+  #way i{display:block;height:100%;width:0;border-radius:9px;background:#ffd23c}
+  #way b,#way span{position:absolute;top:-10px;font-size:20px;font-weight:400;margin-left:-12px}
+  #way span{left:calc(100% + 14px)}
+  #best{position:absolute;top:66px;left:30px;font-size:20px;font-weight:600;opacity:.85}
+  #mute{position:absolute;top:60px;right:22px;font-size:26px;width:52px;height:46px;border:0;border-radius:14px;background:#ffffff2e;cursor:pointer;pointer-events:auto}
+  #hearts{position:absolute;top:18px;left:0;right:0;text-align:center;font-size:34px;letter-spacing:6px}
+  #dist{position:absolute;top:22px;right:28px;font-size:26px;font-weight:600;opacity:.9}
+  #panel{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;padding-bottom:22vh}
+  #panel h1{font-size:clamp(44px,8vw,92px);margin:0;letter-spacing:1px}
+  #panel p{font-size:clamp(18px,2.4vw,28px);margin:.5em 0}
+  #panel.top{justify-content:flex-start;padding:15vh 4vw 0;box-sizing:border-box}
+  .hide{display:none!important}
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<div id="ui">
+  <div id="score">🐟 0</div>
+  <div id="dist">0 m</div>
+  <div id="hearts"></div>
+  <div id="best"></div>
+  <div id="way"><i></i><b>🐧</b><span>🏠</span></div>
+  <button id="mute" tabindex="-1" aria-label="Sound on or off">🔊</button>
+  <div id="panel"><h1>Penguin Slide</h1><p id="msg">Press SPACE or tap to start and to jump</p></div>
+</div>
+<script>
+const canvas = document.getElementById('c'), ctx = canvas.getContext('2d');
+const scoreEl = document.getElementById('score'), distEl = document.getElementById('dist');
+const heartsEl = document.getElementById('hearts');
+const panel = document.getElementById('panel'), msg = document.getElementById('msg');
+let W, H;
+function resize(){                      // small screens show just as much of the mountain as big ones, only smaller
+  const z = Math.max(1, 900/innerWidth);
+  W = canvas.width = Math.round(innerWidth*z); H = canvas.height = Math.round(innerHeight*z);
+}
+addEventListener('resize', resize); resize();
+
+// ---------- sound ----------
+let ac = null, out = null, muted = false, nextNote = 0, beat = 0;
+const mute = document.getElementById('mute');
+function startSound(){
+  if (ac) { ac.resume(); return; }
+  ac = new (window.AudioContext || window.webkitAudioContext)();
+  out = ac.createGain(); out.gain.value = muted ? 0 : .5; out.connect(ac.destination); nextNote = ac.currentTime + .1;
+}
+function tone(freq, when, len, vol, type='triangle', slideTo){
+  if (!ac) return;
+  const o = ac.createOscillator(), g = ac.createGain();
+  o.type = type; o.frequency.setValueAtTime(freq, when); if (slideTo) o.frequency.exponentialRampToValueAtTime(slideTo, when+len);
+  g.gain.setValueAtTime(0, when); g.gain.linearRampToValueAtTime(vol, when+.012); g.gain.exponentialRampToValueAtTime(.0008, when+len);
+  o.connect(g).connect(out); o.start(when); o.stop(when+len+.05);
+}
+const note = n => 440*Math.pow(2,(n-69)/12);
+const MELODY = [76,0,79,81, 84,0,81,79, 76,0,74,72, 74,76,0,0, 77,0,81,84, 86,0,84,81, 79,0,76,74, 72,0,0,0];
+const BASS = [48,55,52,55, 53,57,55,50];
+function music(){                       // keeps the next fraction of a second filled with notes
+  if (!ac) return;
+  if (nextNote < ac.currentTime) nextNote = ac.currentTime + .05;
+  while (nextNote < ac.currentTime + .25) {
+    const m = MELODY[beat % MELODY.length];
+    if (m) { tone(note(m), nextNote, .28, .16); tone(note(m)*2, nextNote, .18, .04, 'sine'); }
+    if (beat % 4 === 0) tone(note(BASS[(beat/4) % BASS.length]), nextNote, .55, .22, 'sine');
+    if (beat % 2 === 1) tone(6000, nextNote, .03, .02, 'square');
+    beat++; nextNote += .155;
+  }
+}
+const now = () => ac ? ac.currentTime : 0;
+const sJump = () => tone(320, now(), .22, .25, 'sine', 760);
+const sFish = () => { tone(note(84 + score % 5), now(), .12, .22); tone(note(91), now()+.07, .2, .18); };
+const sBump = () => tone(190, now(), .35, .5, 'sawtooth', 50);
+const sStar = () => [72,76,79,84,88,91].forEach((n,i) => tone(note(n), now()+i*.07, .25, .22));
+const sOver = () => [72,67,64,60].forEach((n,i) => tone(note(n), now()+i*.16, .3, .25));
+mute.addEventListener('pointerdown', e => {
+  e.stopPropagation(); e.preventDefault(); muted = !muted; mute.textContent = muted ? '🔇' : '🔊'; if (out) out.gain.value = muted ? 0 : .5;
+});
+
+// ---------- best score, kept on this computer ----------
+const bestEl = document.getElementById('best');
+let best = 0; try { best = +localStorage.getItem('penguin-best') || 0; } catch (e) {}
+function showBest(){ bestEl.textContent = best ? 'Best ' + best : ''; } showBest();
+
+// ---------- the mountain ----------
+const SLOPE = 0.32;
+function ground(x){
+  return x*SLOPE + Math.sin(x*0.0021)*90 + Math.sin(x*0.0057+1.3)*32;
+}
+function groundAngle(x){ return Math.atan2(ground(x+4)-ground(x-4), 8); }
+
+// ---------- game state ----------
+const GOAL = 900*40;               // the igloo stands at 900 m
+const wayBar = document.querySelector('#way i'), wayPeng = document.querySelector('#way b');
+let confetti = [];
+let trail = [], gap = 430;     // gap = how far the polar bear is behind
+let hearts = 3, safe = 0;      // safe = seconds in which nothing can hurt after a bump
+function showHearts(){ heartsEl.textContent = '❤️'.repeat(hearts) + '🤍'.repeat(3-hearts); }
+let state = 'start', overAt = 0, t = 0, cam = 0, score, speed, stars2, nextStar, power, rocks, fish, puffs, trees, nextRock, nextFish, nextTree;
+const peng = { x:0, y:0, vy:0, onGround:true, angle:0 };
+function reset(){
+  score = 0; speed = 360; rocks = []; fish = []; puffs = []; trees = [];
+  peng.x = 0; peng.y = ground(0); peng.vy = 0; peng.onGround = true; peng.angle = groundAngle(0);
+  stars2 = []; nextStar = 5200; power = 0;               // golden stars give six seconds of star power
+  nextRock = 1100; nextFish = 600; nextTree = -600; cam = ground(W*.3) - H*.72;
+  scoreEl.textContent = '🐟 0'; hearts = 3; safe = 0; showHearts(); gap = 430; trail = []; confetti = [];
+}
+reset();
+
+function jump(){
+  startSound();
+  if ((state === 'over' || state === 'won') && t - overAt < 1.5) return;      // still hammering the key: let the score stay on screen
+  if (state !== 'play') { reset(); state = 'play'; panel.classList.add('hide'); panel.classList.remove('top'); return; }
+  if (peng.onGround) { peng.vy = -700; peng.onGround = false; puff(8); sJump(); }
+}
+addEventListener('keydown', e => { if (e.code === 'Space' || e.code === 'ArrowUp') { e.preventDefault(); if (!e.repeat) jump(); } });
+addEventListener('pointerdown', jump);
+
+function puff(n){
+  for (let i=0;i<n;i++) puffs.push({ x:peng.x-20+Math.random()*20, y:peng.y, vx:-60-Math.random()*120, vy:-40-Math.random()*140, life:1, r:3+Math.random()*6 });
+}
+
+function spawn(){
+  const edge = peng.x + W + 300;
+  while (nextRock < Math.min(edge, GOAL-900)) {
+    rocks.push({ x:nextRock, r:28+Math.random()*16, seed:Math.random()*10 });
+    nextRock += speed*1.45 + 160 + Math.random()*650;   // always enough room to land and jump again
+  }
+  while (nextFish < edge) {
+    const high = Math.random() < 0.6, n = 3 + Math.floor(Math.random()*3);
+    for (let i=0;i<n;i++) {
+      const x = nextFish + i*70, arc = Math.sin((i+0.5)/n*Math.PI);
+      fish.push({ x, y:ground(x) - (high ? 70 + arc*90 : 34), got:false });
+    }
+    nextFish += 600 + Math.random()*600;
+  }
+  while (nextStar < edge) { stars2.push({ x:nextStar, y:ground(nextStar)-120 }); nextStar += 7000 + Math.random()*5000; }
+  while (nextTree < edge) {
+    if (!rocks.some(r => Math.abs(r.x-nextTree) < 130)) trees.push({ x:nextTree, s:0.7+Math.random()*0.9 });
+    nextTree += 120 + Math.random()*340;
+  }
+  const back = peng.x - W*0.5 - 300;
+  stars2 = stars2.filter(o=>o.x>back && !o.got);
+  rocks = rocks.filter(o=>o.x>back); fish = fish.filter(o=>o.x>back && !o.got); trees = trees.filter(o=>o.x>back);
+}
+
+function update(dt){
+  t += dt;
+  if (state === 'play') {
+    speed += 5*dt;
+    peng.x += speed*dt;
+    const g = ground(peng.x);
+    if (peng.onGround) { peng.y = g; peng.angle = groundAngle(peng.x); if (Math.random()<0.5) puff(1); }
+    else {
+      peng.vy += (peng.vy < 0 ? 1900 : 2600)*dt; peng.y += peng.vy*dt;
+      peng.angle += (Math.atan2(peng.vy, speed) - peng.angle)*Math.min(1,dt*6);
+      if (peng.y >= g) { peng.y = g; peng.onGround = true; peng.vy = 0; puff(12); }
+    }
+    for (const f of fish) if (!f.got && Math.hypot(f.x-peng.x, f.y-(peng.y-20)) < 42) {
+      f.got = true; score++; gap += 4; scoreEl.textContent = '🐟 ' + score; sFish();
+    }
+    safe -= dt; power -= dt;
+    gap += 5*dt;                                  // the bear falls behind slowly: two bumps within about eight seconds and it has you
+    if (power > 0) gap += 60*dt;
+    gap = Math.min(gap, 470);
+    if (gap < 70) { hearts = 0; showHearts(); gameOver('The bear got you!'); }
+    for (const s of stars2) if (!s.got && Math.hypot(s.x-peng.x, s.y-(peng.y-20)) < 62) { s.got = true; power = 6; sStar(); }
+    if (power > 0) {
+      trail.push({ x:peng.x-30, y:peng.y-20, life:1 });
+      for (const f of fish) if (Math.abs(f.x-peng.x) < 330) { f.x += (peng.x+20-f.x)*dt*7; f.y += (peng.y-20-f.y)*dt*7; }   // fish fly to you
+      for (const r of rocks) if (!r.hit && Math.abs(r.x-peng.x) < r.r+30 && peng.y > ground(r.x)-r.r*1.4) { r.hit = r.gone = true; score += 2; scoreEl.textContent = '🐟 ' + score; sBump(); for (let i=0;i<26;i++) puffs.push({ x:r.x, y:ground(r.x)-10, vx:(Math.random()-.2)*520, vy:-Math.random()*460, life:1, r:3+Math.random()*7 }); }
+    }
+    trail.forEach(p => p.life -= dt*1.7); trail = trail.filter(p => p.life > 0);
+    for (const r of rocks) if (!r.hit && safe <= 0 && Math.abs(r.x-peng.x) < r.r+14 && peng.y > ground(r.x)-r.r*0.9) {
+      r.hit = true; gap -= 200; hearts--; showHearts(); puff(30); sBump();
+      if (hearts > 0) { safe = 1.6; speed = Math.max(340, speed*.8); peng.vy = -380; peng.onGround = false; continue; }
+      gameOver('Ouch!');
+    }
+    distEl.textContent = Math.floor(peng.x/40) + ' m';
+    wayBar.style.width = wayPeng.style.left = Math.min(100, peng.x/GOAL*100) + '%';
+    if (state === 'play' && peng.x >= GOAL) win();
+  }
+  spawn2(dt);
+}
+function win(){
+  gameOver('Home, safe and warm!'); state = 'won'; panel.classList.add('top');
+  [72,76,79,84,79,84,88].forEach((n,i) => tone(note(n), now()+.3+i*.13, .35, .28));
+  const cols = ['#ff5d6c','#ffd23c','#5fe08a','#59b8ff','#b07bff','#ffffff'];
+  for (let i=0;i<160;i++) confetti.push({ x:GOAL+60, y:ground(GOAL)-110, vx:(Math.random()-.5)*900, vy:-300-Math.random()*700, c:cols[i%6], a:Math.random()*6 });
+}
+function gameOver(title){
+      state = 'over'; overAt = t; if (peng.x < GOAL) sOver();
+      const record = score > best;
+      if (record) { best = score; try { localStorage.setItem('penguin-best', best); } catch (e) {} showBest(); }
+      msg.textContent = (record ? 'New record! ' : '') + 'You caught ' + score + ' fish!';
+      setTimeout(() => { if (state !== 'play') msg.textContent += ' Press SPACE or tap to play again'; }, 1500);
+      panel.querySelector('h1').textContent = title;
+      panel.classList.remove('hide');
+}
+function spawn2(dt){
+  // the camera looks at the snow ahead, not at the jumping penguin, so the landing is always in the picture
+  const want = ground(peng.x + W*.3) - H*.72;
+  cam += (want - cam)*Math.min(1, dt*7);
+  spawn();
+  for (const c of confetti) { c.vy += 520*dt; c.vx *= .985; c.vy = Math.min(c.vy, 170); c.x += c.vx*dt; c.y += c.vy*dt; c.a += dt*6; }
+  for (const p of puffs) { p.x+=p.vx*dt; p.y+=p.vy*dt; p.vy+=260*dt; p.life-=dt*1.4; }
+  puffs = puffs.filter(p=>p.life>0);
+}
+
+
+// ---------- drawing ----------
+const flakes = Array.from({length:110},()=>({x:Math.random(),y:Math.random(),s:0.4+Math.random()}));
+const stars = Array.from({length:90},()=>({x:Math.random(),y:Math.random()*0.5,s:Math.random()}));
+
+// the sky travels through the day: sunset, night with northern lights, morning, noon
+const SKIES = [ [[27,42,92],[91,79,154],[229,138,160],[255,211,165]], [[6,12,40],[14,34,82],[28,72,120],[60,120,150]],
+                [[74,96,170],[150,140,205],[255,178,170],[255,226,180]], [[52,132,214],[106,176,236],[168,214,246],[226,242,252]] ];
+let night = 0;
+function sky(){
+  const part = peng.x/16000, a = Math.floor(part)%4, b = (a+1)%4, k = Math.max(0,Math.min(1,(part%1-.6)/.4));
+  night = a===1 ? 1-k : b===1 ? k : 0;
+  const mix = i => 'rgb('+SKIES[a][i].map((v,j)=>Math.round(v+(SKIES[b][i][j]-v)*k)).join(',')+')';
+  const g = ctx.createLinearGradient(0,0,0,H);
+  g.addColorStop(0,mix(0)); g.addColorStop(.4,mix(1)); g.addColorStop(.68,mix(2)); g.addColorStop(1,mix(3));
+  ctx.fillStyle = g; ctx.fillRect(0,0,W,H);
+  ctx.fillStyle = '#fff';
+  for (const s of stars) { ctx.globalAlpha = .3+.5*Math.abs(Math.sin(t*s.s+s.x*9)); ctx.fillRect(s.x*W, s.y*H, 1.5+s.s, 1.5+s.s); }
+  ctx.globalAlpha = 1;
+  if (night > .02) for (let n=0;n<3;n++) {              // northern lights
+    ctx.beginPath(); const base=H*(.16+n*.07);
+    for (let x=-24;x<=W+48;x+=24) ctx.lineTo(x, base+Math.sin(x*.004+t*.35+n)*H*.05+Math.sin(x*.011-t*.5+n*2)*H*.02);
+    for (let x=W+48;x>=-24;x-=24) ctx.lineTo(x, base+H*.2+Math.sin(x*.004+t*.35+n)*H*.07);
+    ctx.closePath(); const l=ctx.createLinearGradient(0,base-H*.05,0,base+H*.24);
+    l.addColorStop(0,['#7dffc800','#8be8ff00','#d79bff00'][n]); l.addColorStop(.35,['#7dffc8','#8be8ff','#d79bff'][n]); l.addColorStop(1,['#7dffc800','#8be8ff00','#d79bff00'][n]);
+    ctx.globalAlpha=.34*night; ctx.fillStyle=l; ctx.fill(); ctx.globalAlpha=1;
+  }
+  const sx = W*0.74, sy = H*0.42, sun = ctx.createRadialGradient(sx,sy,10,sx,sy,H*0.42);
+  sun.addColorStop(0,'#fff4d6'); sun.addColorStop(.12,'#ffe3b0'); sun.addColorStop(.16,'#ffcf9a88'); sun.addColorStop(1,'#ffcf9a00');
+  ctx.globalAlpha = 1-night; ctx.fillStyle = sun; ctx.fillRect(0,0,W,H);
+  if (night > .02) {                                   // at night the moon takes over
+    ctx.globalAlpha = night; const m = ctx.createRadialGradient(sx,H*.2,10,sx,H*.2,H*.2); m.addColorStop(0,'#dfe9ff66'); m.addColorStop(1,'#dfe9ff00');
+    ctx.fillStyle = m; ctx.fillRect(0,0,W,H);
+    ctx.fillStyle = '#eef3ff'; ctx.beginPath(); ctx.arc(sx,H*.2,H*.045,0,7); ctx.fill();
+    ctx.fillStyle = '#cfd9f2'; for (const [a,b,r] of [[-.014,-.01,.009],[.012,.008,.012],[-.006,.02,.006]]) { ctx.beginPath(); ctx.arc(sx+a*H,H*.2+b*H,r*H,0,7); ctx.fill(); }
+  }
+  ctx.globalAlpha = 1;
+}
+function ridge(par, base, amp, col, snow){
+  const off = peng.x*par;
+  ctx.beginPath(); ctx.moveTo(0,H);
+  const step = 6, h = x => { const u=(x+off); return base*H - amp*(Math.abs(Math.sin(u*.0031))*.7+Math.abs(Math.sin(u*.0083+2))*.3+Math.sin(u*.031)*.03); };
+  for (let x=0;x<=W+step;x+=step) ctx.lineTo(x,h(x));
+  ctx.lineTo(W,H); ctx.closePath();
+  const g = ctx.createLinearGradient(0,base*H-amp,0,base*H+80); g.addColorStop(0,snow); g.addColorStop(.6,col); g.addColorStop(1,col);
+  ctx.fillStyle = g; ctx.fill();
+}
+function tree(x,y,s){
+  ctx.save(); ctx.translate(x,y); ctx.scale(s,s);
+  ctx.fillStyle='#4b3550'; ctx.fillRect(-5,-22,10,26);
+  for (let i=0;i<3;i++) {
+    const w=44-i*11, b=-16-i*30;
+    ctx.fillStyle='#2b4a72'; ctx.beginPath(); ctx.moveTo(-w,b); ctx.lineTo(0,b-52); ctx.lineTo(w,b); ctx.closePath(); ctx.fill();
+    ctx.fillStyle='#eef5ff'; ctx.beginPath(); ctx.moveTo(-w*.42,b-30); ctx.lineTo(0,b-52); ctx.lineTo(w*.42,b-30); ctx.quadraticCurveTo(0,b-22,-w*.42,b-30); ctx.fill();
+  }
+  ctx.restore();
+}
+function rock(x,y,r,seed){
+  ctx.fillStyle='#3a2f45'; ctx.strokeStyle='#ffb27a'; ctx.lineWidth=3; ctx.beginPath();
+  for (let i=0;i<=8;i++) { const a=Math.PI+i/8*Math.PI, k=r*(1+.16*Math.sin(seed+i*2.3)); ctx.lineTo(x+Math.cos(a)*k*1.15,y+6+Math.sin(a)*k); }
+  ctx.closePath(); ctx.fill(); ctx.stroke();
+  ctx.fillStyle='#f4f8ff'; ctx.beginPath(); ctx.ellipse(x,y-r*.78,r*.5,r*.18,0,0,7); ctx.fill();
+}
+function star(x,y,r){
+  const g=ctx.createRadialGradient(x,y,4,x,y,r*2.6); g.addColorStop(0,'#fff3a8cc'); g.addColorStop(1,'#fff3a800'); ctx.fillStyle=g; ctx.fillRect(x-r*3,y-r*3,r*6,r*6);
+  ctx.save(); ctx.translate(x,y); ctx.rotate(Math.sin(t*2)*.3); ctx.fillStyle='#ffd23c'; ctx.strokeStyle='#fff'; ctx.lineWidth=3; ctx.lineJoin='round'; ctx.beginPath();
+  for (let i=0;i<10;i++) { const a=-Math.PI/2+i*Math.PI/5, k=i%2?r*.48:r; ctx.lineTo(Math.cos(a)*k,Math.sin(a)*k); } ctx.closePath(); ctx.fill(); ctx.stroke(); ctx.restore();
+}
+function drawFish(x,y,i){
+  ctx.save(); ctx.translate(x,y+Math.sin(t*4+i)*4); ctx.rotate(Math.sin(t*3+i)*.15);
+  ctx.fillStyle='#ff9d3c'; ctx.beginPath(); ctx.ellipse(0,0,16,9,0,0,7); ctx.fill();
+  ctx.beginPath(); ctx.moveTo(-13,0); ctx.lineTo(-25,-9); ctx.lineTo(-25,9); ctx.closePath(); ctx.fill();
+  ctx.fillStyle='#fff'; ctx.beginPath(); ctx.arc(8,-2,3,0,7); ctx.fill();
+  ctx.fillStyle='#222'; ctx.beginPath(); ctx.arc(9,-2,1.5,0,7); ctx.fill();
+  ctx.restore();
+}
+function penguin(x,y,a){
+  ctx.save(); ctx.translate(x,y); ctx.rotate(a); ctx.translate(0,-20);
+  ctx.fillStyle='#ff9d3c'; ctx.beginPath(); ctx.ellipse(-40,8,12,5,.3,0,7); ctx.ellipse(-40,-2,12,5,-.2,0,7); ctx.fill();
+  ctx.fillStyle='#232a4a'; ctx.beginPath(); ctx.ellipse(0,0,40,21,0,0,7); ctx.fill();
+  ctx.fillStyle='#fff'; ctx.beginPath(); ctx.ellipse(4,9,34,12,0,0,7); ctx.fill();
+  ctx.fillStyle='#232a4a'; ctx.beginPath(); ctx.arc(36,-10,18,0,7); ctx.fill();
+  ctx.fillStyle='#fff'; ctx.beginPath(); ctx.ellipse(42,-8,10,11,0,0,7); ctx.fill();
+  ctx.fillStyle='#232a4a'; ctx.beginPath(); ctx.arc(43,-12,3,0,7); ctx.fill();
+  ctx.fillStyle='#ff9d3c'; ctx.beginPath(); ctx.moveTo(50,-10); ctx.lineTo(64,-5); ctx.lineTo(50,-2); ctx.closePath(); ctx.fill();
+  const flap = peng.onGround ? .25 : Math.sin(t*22)*.6;
+  ctx.fillStyle='#1a2040'; ctx.save(); ctx.translate(-4,-10); ctx.rotate(-.5+flap); ctx.beginPath(); ctx.ellipse(-16,0,20,7,0,0,7); ctx.fill(); ctx.restore();
+  ctx.restore();
+}
+function igloo(x,y){
+  ctx.save(); ctx.translate(x,y);
+  ctx.fillStyle='#e9f3ff'; ctx.strokeStyle='#9db8e6'; ctx.lineWidth=3;
+  ctx.beginPath(); ctx.arc(60,20,120,Math.PI,0); ctx.lineTo(180,60); ctx.lineTo(-60,60); ctx.closePath(); ctx.fill(); ctx.stroke();
+  ctx.lineWidth=2; for (let r=1;r<4;r++) { ctx.beginPath(); const yy=20-r*28, w=Math.sqrt(120*120-(r*28)**2); ctx.moveTo(60-w,yy); ctx.lineTo(60+w,yy); ctx.stroke(); }
+  for (let r=0;r<4;r++) for (let k=-4;k<5;k++) { const yy=20-r*28, xx=60+k*30+(r%2)*15; if (Math.hypot(xx-60,yy-48)<118) { ctx.beginPath(); ctx.moveTo(xx,yy); ctx.lineTo(xx,yy-28); ctx.stroke(); } }
+  const g=ctx.createRadialGradient(0,20,4,0,20,60); g.addColorStop(0,'#fff0b0'); g.addColorStop(1,'#ff9d3c');
+  ctx.fillStyle=g; ctx.lineWidth=8; ctx.strokeStyle='#cfe0fb'; ctx.beginPath(); ctx.arc(0,18,42,Math.PI,0); ctx.lineTo(42,60); ctx.lineTo(-42,60); ctx.closePath(); ctx.fill(); ctx.stroke();
+  ctx.strokeStyle='#5b4f9a'; ctx.lineWidth=5; ctx.beginPath(); ctx.moveTo(60,-98); ctx.lineTo(60,-160); ctx.stroke();
+  ctx.fillStyle='#ff5d6c'; ctx.beginPath(); ctx.moveTo(62,-160); ctx.lineTo(116,-146+Math.sin(t*6)*4); ctx.lineTo(62,-130); ctx.closePath(); ctx.fill();
+  ctx.restore();
+}
+function bear(x,y,a){
+  const run = state === 'play' ? t*13 : 0, hop = Math.abs(Math.sin(run))*9;
+  ctx.save(); ctx.translate(x,y); ctx.rotate(a); ctx.translate(0,-52-hop);
+  const leg = (lx,ph,c) => { ctx.save(); ctx.translate(lx,20); ctx.rotate(Math.sin(run+ph)*.7); ctx.fillStyle=c; ctx.beginPath(); ctx.roundRect(-11,-6,22,42,11); ctx.fill(); ctx.restore(); };
+  leg(-38,2,'#c9d3ea'); leg(34,0.6,'#c9d3ea');
+  ctx.fillStyle='#f3f6ff'; ctx.strokeStyle='#8fa0cc'; ctx.lineWidth=2.5;
+  ctx.beginPath(); ctx.ellipse(0,0,66,38,-.05,0,7); ctx.fill(); ctx.stroke();
+  leg(-26,0,'#f3f6ff'); leg(46,3,'#f3f6ff');
+  ctx.beginPath(); ctx.arc(52,-46,11,0,7); ctx.arc(76,-46,11,0,7); ctx.fill();
+  ctx.beginPath(); ctx.arc(66,-24,30,0,7); ctx.fill(); ctx.stroke();
+  ctx.beginPath(); ctx.ellipse(88,-15,18,13,0,0,7); ctx.fill(); ctx.stroke();
+  ctx.fillStyle='#22253a'; ctx.beginPath(); ctx.ellipse(102,-20,7,5,0,0,7); ctx.fill();
+  ctx.beginPath(); ctx.arc(74,-32,4,0,7); ctx.fill();
+  ctx.fillStyle='#b3364b'; ctx.beginPath(); ctx.ellipse(92,-5,10,4+Math.abs(Math.sin(run*.5))*5,0,0,7); ctx.fill();
+  ctx.strokeStyle='#22253a'; ctx.lineWidth=3; ctx.beginPath(); ctx.moveTo(64,-42); ctx.lineTo(79,-37); ctx.stroke();
+  ctx.restore();
+}
+function draw(){
+  sky();
+  ridge(.05,.78,H*.42,'#6d62a6','#d9c6e8'); ridge(.12,.86,H*.3,'#54549a','#b9b3e2'); ridge(.22,.95,H*.22,'#3f4684','#8f93cf');
+  const camX = peng.x - W*.24, camY = cam;
+  ctx.save(); ctx.translate(-camX,-camY);
+  for (const o of trees) tree(o.x, ground(o.x)+6, o.s);
+  ctx.beginPath(); ctx.moveTo(camX,camY+H+20);
+  for (let x=camX;x<=camX+W+10;x+=10) ctx.lineTo(x,ground(x));
+  ctx.lineTo(camX+W+10,camY+H+20); ctx.closePath();
+  const g = ctx.createLinearGradient(0,camY+H*.4,0,camY+H); g.addColorStop(0,'#ffffff'); g.addColorStop(.5,'#d5e2fb'); g.addColorStop(1,'#93a9dc');
+  ctx.fillStyle=g; ctx.fill();
+  igloo(GOAL+90, ground(GOAL+90)-20);
+  for (const o of rocks) if (!o.gone) rock(o.x,ground(o.x),o.r,o.seed);
+  fish.forEach(f=>{ if(!f.got) drawFish(f.x,f.y,f.x); });
+  for (const s of stars2) if (!s.got) star(s.x, s.y+Math.sin(t*3)*8, 26);
+  if (trail.length > 1) ['#ff5d6c','#ffb03b','#ffe95c','#5fe08a','#59b8ff','#b07bff'].forEach((c,i) => {
+    ctx.strokeStyle=c; ctx.lineWidth=7; ctx.globalAlpha=.9; ctx.beginPath(); trail.forEach(p => ctx.lineTo(p.x, p.y-16+i*6.5)); ctx.stroke(); ctx.globalAlpha=1; });
+  ctx.fillStyle='#fff';
+  for (const p of puffs) { ctx.globalAlpha=Math.max(0,p.life)*.9; ctx.beginPath(); ctx.arc(p.x,p.y,p.r,0,7); ctx.fill(); }
+  ctx.globalAlpha=1;
+  for (const c of confetti) { ctx.save(); ctx.translate(c.x,c.y); ctx.rotate(c.a); ctx.fillStyle=c.c; ctx.fillRect(-6,-3,12,6); ctx.restore(); }
+  { const bx = peng.x-gap; bear(bx, ground(bx)+4, groundAngle(bx)); }
+  if (!(state==='play' && safe > 0 && Math.floor(t*12)%2)) penguin(peng.x,peng.y,peng.angle);
+  ctx.restore();
+  ctx.fillStyle='#fff';
+  for (const f of flakes) {
+    const x=(((f.x*W - peng.x*.3*f.s - t*20)%W)+W)%W, y=(f.y*H + t*60*f.s)%H;
+    ctx.globalAlpha=.7*f.s/1.4; ctx.beginPath(); ctx.arc(x,y,1.2+f.s*1.6,0,7); ctx.fill();
+  }
+  ctx.globalAlpha=1;
+}
+
+let last = 0;
+function loop(now){
+  const dt = Math.min(.033,(now-last)/1000||0); last = now;
+  update(dt); if (state === 'play') music(); draw(); requestAnimationFrame(loop);
+}
+requestAnimationFrame(loop);
+</script>
+</body>
+</html>

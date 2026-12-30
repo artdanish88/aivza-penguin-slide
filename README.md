@@ -2,7 +2,7 @@
 
 A small browser game in one HTML file. A penguin slides down a snowy mountain, you press one key to jump over rocks, and a polar bear runs after you. Claude (the AI made by Anthropic) wrote all the code from 12 short texts in plain English. We did not write a line of code.
 
-Video about this game: https://youtu.be/VIDEO_ID
+Video about this game: https://youtu.be/jn-3QB70iKo
 
 ## Play it (for beginners)
 

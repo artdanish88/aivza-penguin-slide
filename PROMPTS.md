@@ -2,7 +2,7 @@
 
 The game was made with **Claude Opus 5.6** on 30 December 2026. Each prompt is printed exactly as it was typed. 12 prompts, 297 words in all. Seconds = Claude's own time in our session. A chat on the website can be slower or faster; we did not measure that.
 
-**Spoiler:** the video asks which version nobody can survive. The answer is on this page. Watch first if you want to guess: https://youtu.be/VIDEO_ID
+**Spoiler:** the video asks which version nobody can survive. The answer is on this page. Watch first if you want to guess: https://youtu.be/jn-3QB70iKo
 
 **Honest:** the prompts after the first one were also written by Claude, in the role of a beginner, after it had looked at the recorded game and the counts. "My kid" in prompts 3 and 7 is part of that role. No child and no other person has played the game.
 
